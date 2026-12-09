@@ -1,4 +1,4 @@
-"""Трансляция ассемблера УВМ в промежуточное представление."""
+"""Трансляция ассемблера УВМ в машинный код."""
 
 import argparse
 import re
@@ -61,28 +61,39 @@ def assemble(source):
     return program
 
 
+def encode(program):
+    """Упаковать поля команд в машинный код УВМ."""
+    code = bytearray()
+    for instruction in program:
+        word = instruction["A"] | (instruction.get("B", 0) << isa.B_SHIFT)
+        code.extend(word.to_bytes(isa.INSTRUCTION_SIZE, "little"))
+    return bytes(code)
+
+
 def main():
-    """Прочитать программу и вывести поля команд в режиме тестирования."""
+    """Собрать исходную программу и записать машинный код в файл."""
     parser = argparse.ArgumentParser(description="Ассемблер УВМ, вариант №25.")
     parser.add_argument("--input", required=True, type=Path,
                         help="путь к исходной программе")
     parser.add_argument("--output", required=True, type=Path,
-                        help="путь к двоичному файлу для следующего этапа")
+                        help="путь к выходному двоичному файлу")
     parser.add_argument("--test", action="store_true",
-                        help="вывести промежуточное представление")
+                        help="вывести байты команд")
     args = parser.parse_args()
 
     try:
         program = assemble(args.input.read_text(encoding="utf-8-sig"))
+        code = encode(program)
+        size = args.output.write_bytes(code)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
     if args.test:
-        for instruction in program:
-            fields = ", ".join(
-                f"{name}={value}" for name, value in instruction.items()
-            )
-            print(fields)
+        for start in range(0, size, isa.INSTRUCTION_SIZE):
+            command = code[start:start + isa.INSTRUCTION_SIZE]
+            print(", ".join(f"0x{byte:02X}" for byte in command))
+
+    print(f"Размер двоичного файла: {size} байт")
 
 
 if __name__ == "__main__":
