@@ -1,0 +1,119 @@
+"""Проверки интерпретатора УВМ для варианта №25."""
+
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from src import instruction_set as isa
+from src.assembler import assemble, encode
+from src.interpreter import decode, execute, interpret, memory_dump
+
+
+COPY_ARRAY = Path(__file__).with_name("copy_array.asm")
+
+
+class InterpreterTests(unittest.TestCase):
+    """Проверки декодирования, исполнения и дампа УВМ."""
+
+    def test_decode_specification(self):
+        """Декодировать четыре байтовые последовательности из методички."""
+        cases = (
+            ("B8 A2 00", {"A": 184, "B": 162}),
+            ("1F 00 00", {"A": 31}),
+            ("B4 3F 02", {"A": 180, "B": 575}),
+            ("99 94 00", {"A": 153, "B": 148}),
+        )
+        for hex_code, expected in cases:
+            with self.subTest(command=hex_code):
+                word = int.from_bytes(bytes.fromhex(hex_code), "little")
+                self.assertEqual(decode(word), expected)
+
+    def test_base_commands(self):
+        """Выполнить загрузку, чтение ячейки команды и запись данных."""
+        source = "push(0)\npush(mem[pop()])\nmem[2047] = pop()"
+        memory = interpret(encode(assemble(source)))
+
+        self.assertEqual(len(memory), 2048)
+        self.assertEqual(memory[2047], 184)
+        self.assertEqual(memory[2046], 0)
+
+    def test_copy_array(self):
+        """Скопировать массив и проверить сохранность исходных значений."""
+        code = encode(assemble(COPY_ARRAY.read_text(encoding="utf-8")))
+        memory = interpret(code)
+
+        self.assertEqual(memory[100:103], [10, 20, 30])
+        self.assertEqual(memory[200:203], [10, 20, 30])
+
+    def test_fetch_from_shared_memory(self):
+        """Исполнить команду, которую программа переписала в общей памяти."""
+        source = "push(184)\nmem[3] = pop()\npush(99)\npush(1)\n"
+        source += "mem[100] = pop()\nmem[101] = pop()"
+        memory = interpret(encode(assemble(source)))
+
+        self.assertEqual(memory[3], 184)
+        self.assertEqual(memory[100:102], [0, 99])
+
+    def test_invalid_binary(self):
+        """Отклонить неполный код, переполнение памяти и неизвестный код."""
+        cases = (
+            (b"\x1F", "размер программы не кратен"),
+            (bytes((isa.MEMORY_SIZE + 1) * isa.INSTRUCTION_SIZE),
+             "программа не помещается"),
+            (bytes(isa.INSTRUCTION_SIZE), "неизвестный код операции"),
+        )
+        for code, message in cases:
+            with self.subTest(error=message):
+                with self.assertRaisesRegex(ValueError, message):
+                    interpret(code)
+
+    def test_execution_errors(self):
+        """Отклонить нехватку стека, неверный адрес и исполнение XOR."""
+        cases = (
+            ("push(mem[pop()])", "недостаточно элементов"),
+            ("mem[100] = pop()", "недостаточно элементов"),
+            ("push(3)\npush(mem[pop()])\npush(mem[pop()])\npush(511)",
+             "недопустимый адрес памяти"),
+            ("mem[pop()] = mem[pop() + 148] ^ pop()", "исполнение XOR"),
+        )
+        for source, message in cases:
+            with self.subTest(source=source):
+                with self.assertRaisesRegex(ValueError, message):
+                    interpret(encode(assemble(source)))
+
+        with self.assertRaisesRegex(ValueError, "недопустимый адрес памяти -1"):
+            execute({"A": isa.READ_MEMORY}, [0] * isa.MEMORY_SIZE, [-1])
+
+    def test_invalid_dump_range(self):
+        """Отклонить обратный диапазон и адреса за границами памяти."""
+        memory = [0] * isa.MEMORY_SIZE
+        for start, end in ((2, 1), (-1, 0), (2047, 2048)):
+            with self.subTest(start=start, end=end):
+                with self.assertRaisesRegex(ValueError, "диапазон дампа"):
+                    memory_dump(memory, start, end)
+
+    def test_cli_dump(self):
+        """Проверить запись JSON с включительными границами и нулями."""
+        root = COPY_ARRAY.resolve().parent.parent
+        script = root / "src" / "interpreter.py"
+        code = encode(assemble(COPY_ARRAY.read_text(encoding="utf-8")))
+        with TemporaryDirectory(dir=root) as tmp:
+            program = Path(tmp) / "copy_array.bin"
+            output = Path(tmp) / "dump.json"
+            program.write_bytes(code)
+            subprocess.run(
+                [
+                    sys.executable, "-B", str(script),
+                    "--input", str(program), "--output", str(output),
+                    "--range", "199", "203",
+                ],
+                check=True, capture_output=True,
+            )
+            dump = json.loads(output.read_text(encoding="utf-8"))
+
+        self.assertEqual(dump, {
+            "199": 0, "200": 10, "201": 20, "202": 30, "203": 0,
+        })

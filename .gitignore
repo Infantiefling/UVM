@@ -12,6 +12,7 @@ venv/
 /dist/
 *.egg-info/
 *.bin
+/dump.json
 *.exe
 *.dll
 *.zip
