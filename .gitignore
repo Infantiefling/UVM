@@ -1,0 +1,26 @@
+# Python и среды
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Артефакты и архивы
+/build/
+/dist/
+*.egg-info/
+*.bin
+*.exe
+*.dll
+*.zip
+*.7z
+*.rar
+*.tar
+*.gz
+
+# Настройки редакторов
+.vscode/
+.idea/
+*.code-workspace
