@@ -71,13 +71,12 @@ class InterpreterTests(unittest.TestCase):
                     interpret(code)
 
     def test_execution_errors(self):
-        """Отклонить нехватку стека, неверный адрес и исполнение XOR."""
+        """Отклонить нехватку стека и неверный адрес памяти."""
         cases = (
             ("push(mem[pop()])", "недостаточно элементов"),
             ("mem[100] = pop()", "недостаточно элементов"),
             ("push(3)\npush(mem[pop()])\npush(mem[pop()])\npush(511)",
              "недопустимый адрес памяти"),
-            ("mem[pop()] = mem[pop() + 148] ^ pop()", "исполнение XOR"),
         )
         for source, message in cases:
             with self.subTest(source=source):
@@ -86,6 +85,52 @@ class InterpreterTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "недопустимый адрес памяти -1"):
             execute({"A": isa.READ_MEMORY}, [0] * isa.MEMORY_SIZE, [-1])
+
+    def test_xor_with_offset(self):
+        """Исполнить программу XOR со смещением и сверить обе ячейки."""
+        source = COPY_ARRAY.with_name("xor.asm").read_text(encoding="utf-8")
+        memory = interpret(encode(assemble(source)))
+
+        self.assertEqual(memory[200], 6)
+        self.assertEqual(memory[101], 12)
+
+    def test_xor_with_zero_offset(self):
+        """Проверить порядок снятия элементов при нулевом смещении."""
+        memory = [0] * isa.MEMORY_SIZE
+        memory[2047] = 11
+        stack = [99, 0, 3, 2047]
+
+        execute({"A": isa.XOR, "B": 0}, memory, stack)
+
+        self.assertEqual(memory[0], 8)
+        self.assertEqual(memory[2047], 11)
+        self.assertEqual(stack, [99])
+
+    def test_xor_stack_underflow(self):
+        """Проверить, что короткий стек отклоняется до извлечения."""
+        memory = [0] * isa.MEMORY_SIZE
+        for values in ([], [200], [200, 10]):
+            with self.subTest(values=values):
+                stack = values.copy()
+                with self.assertRaisesRegex(ValueError, "недостаточно"):
+                    execute({"A": isa.XOR, "B": 1}, memory, stack)
+                self.assertEqual(stack, values)
+
+    def test_xor_invalid_addresses(self):
+        """Отклонить выход за нижнюю и верхнюю границы для обоих адресов."""
+        memory = [0] * isa.MEMORY_SIZE
+        cases = (
+            (200, -2, -1),
+            (200, isa.MAX_ADDRESS, isa.MEMORY_SIZE),
+            (-1, 100, -1),
+            (isa.MEMORY_SIZE, 100, isa.MEMORY_SIZE),
+        )
+        for destination, base, invalid in cases:
+            with self.subTest(destination=destination, base=base):
+                message = f"недопустимый адрес памяти {invalid}$"
+                with self.assertRaisesRegex(ValueError, message):
+                    execute({"A": isa.XOR, "B": 1}, memory,
+                            [destination, 10, base])
 
     def test_invalid_dump_range(self):
         """Отклонить обратный диапазон и адреса за границами памяти."""

@@ -10,6 +10,7 @@ else:
     import instruction_set as isa
 
 
+XOR_STACK_ITEMS = 3
 OPERAND_MASKS = {
     isa.PUSH_CONST: isa.MAX_CONSTANT,
     isa.READ_MEMORY: None,
@@ -54,6 +55,20 @@ def check_address(address):
         raise ValueError(f"недопустимый адрес памяти {address}")
 
 
+def execute_xor(offset, memory, stack):
+    """Вычислить XOR и записать результат по адресу из стека."""
+    if len(stack) < XOR_STACK_ITEMS:
+        raise ValueError("недостаточно элементов в стеке для XOR")
+
+    source = stack.pop() + offset
+    check_address(source)
+    left = memory[source]
+    right = stack.pop()
+    destination = stack.pop()
+    check_address(destination)
+    memory[destination] = left ^ right
+
+
 def execute(instruction, memory, stack):
     """Выполнить одну декодированную команду."""
     opcode = instruction["A"]
@@ -61,7 +76,8 @@ def execute(instruction, memory, stack):
         stack.append(instruction["B"])
         return
     if opcode == isa.XOR:
-        raise ValueError("исполнение XOR предусмотрено на этапе 4")
+        execute_xor(instruction["B"], memory, stack)
+        return
     if not stack:
         raise ValueError("недостаточно элементов в стеке")
 
