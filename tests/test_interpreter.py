@@ -162,3 +162,49 @@ class InterpreterTests(unittest.TestCase):
         self.assertEqual(dump, {
             "199": 0, "200": 10, "201": 20, "202": 30, "203": 0,
         })
+
+    def check_vector_xor(self, example, vector):
+        """Сверить исходный вектор и JSON-дамп результата."""
+        source = COPY_ARRAY.with_name(f"vector_xor_{example}.asm").resolve()
+        src = source.parent.parent / "src"
+        python = [sys.executable, "-B"]
+        expected = {
+            str(address): value ^ 142
+            for address, value in enumerate(vector, start=200)
+        }
+
+        with TemporaryDirectory(dir=src.parent) as tmp:
+            program = Path(tmp) / "vector.bin"
+            output = Path(tmp) / "dump.json"
+            subprocess.run(
+                python + [
+                    str(src / "assembler.py"), "--input", str(source),
+                    "--output", str(program),
+                ],
+                check=True, capture_output=True,
+            )
+            memory = interpret(program.read_bytes())
+            self.assertEqual(memory[100:109], vector)
+
+            subprocess.run(
+                python + [
+                    str(src / "interpreter.py"), "--input", str(program),
+                    "--output", str(output), "--range", "200", "208",
+                ],
+                check=True, capture_output=True,
+            )
+            self.assertEqual(
+                json.loads(output.read_text(encoding="utf-8")), expected
+            )
+
+    def test_vector_xor_1(self):
+        """Проверить XOR для последовательности от 1 до 9."""
+        self.check_vector_xor(1, [1, 2, 3, 4, 5, 6, 7, 8, 9])
+
+    def test_vector_xor_2(self):
+        """Проверить XOR для нуля, числа 142 и граничных значений."""
+        self.check_vector_xor(2, [0, 142, 255, 256, 511, 128, 127, 1, 254])
+
+    def test_vector_xor_3(self):
+        """Проверить XOR для третьего набора данных."""
+        self.check_vector_xor(3, [42, 17, 93, 200, 15, 73, 100, 250, 300])
